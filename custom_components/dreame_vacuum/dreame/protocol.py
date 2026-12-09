@@ -4,6 +4,7 @@ import hashlib
 import json
 import base64
 import hmac
+import ipaddress
 import requests
 import zlib
 import queue
@@ -760,6 +761,19 @@ class DreameVacuumDreameHomeCloudProtocol:
         self.verification_url = None
         self.captcha_img = None
 
+    @staticmethod
+    def _is_private_host(host) -> bool:
+        """True if every address the host resolves to is private (e.g. a local cloud replacement on the LAN).
+
+        Such hosts are verified like the MQTT broker: the chain must lead to the Dreame client root CA,
+        without hostname/SAN checks. Public hosts keep full verification.
+        """
+        try:
+            addresses = {info[4][0].split("%")[0] for info in socket.getaddrinfo(host, None)}
+            return bool(addresses) and all(ipaddress.ip_address(a).is_private for a in addresses)
+        except Exception:
+            return False
+
     def _http(self, method, url, headers, body, timeout):
         s = self._strings
         u = urlsplit(url)
@@ -778,7 +792,9 @@ class DreameVacuumDreameHomeCloudProtocol:
                     sock = None
                 fresh = sock is None
                 if fresh:
-                    sock = self.DreameTLSSocket(host, port, host, timeout, s).connect()
+                    sock = self.DreameTLSSocket(
+                        host, port, host, timeout, s, private_ca=self._is_private_host(host)
+                    ).connect()
                     sock.keep_alive = 8
                     sock.last_used = time.monotonic()
                     self._conns[key] = sock
